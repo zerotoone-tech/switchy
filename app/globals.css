@@ -1,0 +1,263 @@
+:root {
+  --bg: #0b0b0c;
+  --panel: #17171a;
+  --text: #f2f2f2;
+  --muted: #a0a0a8;
+  --accent: #3b82f6;
+  --live: #e11d48;
+  --warn: #f59e0b;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  border: 0;
+  border-radius: 12px;
+  padding: 14px 20px;
+  font-weight: 600;
+  cursor: pointer;
+  color: white;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.primary {
+  background: var(--accent);
+}
+.secondary {
+  background: #33333a;
+}
+.start {
+  background: var(--live);
+}
+.stop {
+  background: white;
+  color: black;
+}
+
+.center {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.panel {
+  width: min(440px, 100%);
+  background: var(--panel);
+  border-radius: 16px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel h1 {
+  font-size: 1.4rem;
+}
+
+.panel ul {
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.panel input {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #3a3a42;
+  background: #0f0f12;
+  color: var(--text);
+  font-size: 16px; /* 16px keeps iOS from zooming in */
+}
+
+.error {
+  color: #fca5a5;
+}
+
+.hint,
+.notice {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* Home */
+.home {
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.home h1 {
+  text-align: center;
+  margin-bottom: 8px;
+}
+.big-link {
+  display: block;
+  padding: 28px 20px;
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 1.25rem;
+  font-weight: 600;
+  text-align: center;
+}
+.big-link:hover {
+  background: #202026;
+}
+
+/* Camera (phone) */
+.camera {
+  position: fixed;
+  inset: 0;
+  background: black;
+}
+
+.preview {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.preview.mirrored {
+  transform: scaleX(-1);
+}
+
+.camera-top {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.camera-top .hint,
+.camera-top .notice {
+  background: rgba(0, 0, 0, 0.6);
+  color: var(--text);
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.badge {
+  background: rgba(0, 0, 0, 0.6);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.badge.live {
+  background: var(--live);
+}
+.badge.warn {
+  background: var(--warn);
+  color: black;
+}
+.timer {
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
+}
+
+.camera-controls {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+.camera-controls .start,
+.camera-controls .stop {
+  flex: 1;
+  max-width: 320px;
+  padding: 18px;
+  font-size: 1.1rem;
+}
+
+/* Watch (laptop) */
+.watch {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: black;
+}
+
+.stream {
+  width: 100%;
+  height: 100%;
+  object-fit: contain; /* never crop */
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 24px;
+}
+
+.qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.qr img {
+  background: white;
+  border-radius: 8px;
+}
+.qr code {
+  color: var(--muted);
+}
+
+.watch-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  gap: 8px;
+}
+
+.stats {
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
