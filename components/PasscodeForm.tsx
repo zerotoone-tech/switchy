@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Mark } from "./Brand";
 
 type Props = {
   title: string;
@@ -30,6 +31,7 @@ export function PasscodeForm({ title, onSubmit, initialError = null }: Props) {
   return (
     <main className="center">
       <form className="panel" onSubmit={handleSubmit}>
+        <Mark size={40} />
         <h1>{title}</h1>
         <label htmlFor="passcode">Passcode</label>
         <input

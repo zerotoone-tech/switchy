@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Loading } from "@/components/Loading";
+import { Mark } from "@/components/Brand";
 import { PasscodeForm } from "@/components/PasscodeForm";
 import { usePasscode, WRONG_PASSCODE } from "@/components/usePasscode";
 import { CameraController, type CameraState, type MediaProblem } from "@/lib/client/camera";
@@ -150,6 +151,7 @@ function MediaError({ problem, onRetry }: { problem: MediaProblem | null; onRetr
   return (
     <main className="center">
       <div className="panel">
+        <Mark size={40} />
         <h1>Camera not available</h1>
         {problem === "permission" ? (
           <>

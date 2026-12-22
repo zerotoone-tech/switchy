@@ -1,4 +1,9 @@
-# Switchy
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/switchy-logo-on-dark.svg">
+    <img src="public/brand/switchy-logo.svg" alt="Switchy" height="56">
+  </picture>
+</h1>
 
 Open a web page on a phone, tap start, and watch that phone's camera live in a
 laptop browser. See [docs/PRD.md](docs/PRD.md) for scope and the build order.
@@ -25,6 +30,12 @@ npm test           # automated tests for the token endpoint and settings check
 npm run lint
 npm run typecheck
 ```
+
+## Brand files
+
+The logo files live in `public/brand/`. The favicon and home-screen icons are
+`app/favicon.ico`, `app/icon1.svg`, `app/icon2.png`, `app/apple-icon.png` and the
+192/512 icons listed in `app/manifest.ts`.
 
 ## Token endpoint
 

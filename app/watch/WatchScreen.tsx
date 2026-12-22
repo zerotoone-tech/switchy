@@ -3,6 +3,7 @@
 import QRCode from "qrcode";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Loading } from "@/components/Loading";
+import { Logo, Mark } from "@/components/Brand";
 import { PasscodeForm } from "@/components/PasscodeForm";
 import { usePasscode, WRONG_PASSCODE } from "@/components/usePasscode";
 import { fetchToken } from "@/lib/client/token";
@@ -100,6 +101,7 @@ function Waiting({ phase, error }: { phase: string; error: string | null }) {
   }
   return (
     <div className="overlay">
+      <Logo height={44} />
       <h1>Waiting for a camera</h1>
       <p>Scan this with the phone to open the camera page:</p>
       <CameraQr />
@@ -128,12 +130,16 @@ function CameraQr() {
 }
 
 function StatsLine({ stats, reconnecting }: { stats: ViewerStats | null; reconnecting: boolean }) {
-  if (reconnecting) return <p className="stats">Reconnecting…</p>;
-  if (!stats) return <p className="stats">&nbsp;</p>;
   return (
-    <p className="stats">
-      {stats.width}×{stats.height} · {stats.fps} fps · phone connection {stats.phoneQuality} ·
-      your connection {stats.yourQuality}
-    </p>
+    <div className="stats">
+      <Mark size={18} decorative />
+      <span>
+        {reconnecting
+          ? "Reconnecting…"
+          : stats
+            ? `${stats.width}×${stats.height} · ${stats.fps} fps · phone connection ${stats.phoneQuality} · your connection ${stats.yourQuality}`
+            : "\u00a0"}
+      </span>
+    </div>
   );
 }

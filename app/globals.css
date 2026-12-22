@@ -1,10 +1,10 @@
 :root {
-  --bg: #0b0b0c;
-  --panel: #17171a;
-  --text: #f2f2f2;
+  --bg: #15161c; /* brand ink */
+  --panel: #1f2028;
+  --text: #f6f5f1; /* brand paper */
   --muted: #a0a0a8;
   --accent: #3b82f6;
-  --live: #e11d48;
+  --live: #ff4a2e; /* brand red */
   --warn: #f59e0b;
   color-scheme: dark;
 }
@@ -113,9 +113,10 @@ button:disabled {
   flex-direction: column;
   gap: 16px;
 }
-.home h1 {
-  text-align: center;
-  margin-bottom: 8px;
+.home-logo {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
 }
 .big-link {
   display: block;
@@ -129,7 +130,7 @@ button:disabled {
   text-align: center;
 }
 .big-link:hover {
-  background: #202026;
+  background: #2a2b35;
 }
 
 /* Camera (phone) */
@@ -256,6 +257,9 @@ button:disabled {
 }
 
 .stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 6px 12px;
   font-size: 0.85rem;
   color: var(--muted);

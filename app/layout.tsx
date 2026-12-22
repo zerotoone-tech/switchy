@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -16,6 +16,8 @@ export const metadata: Metadata = {
   title: "Switchy",
   description: "Stream a phone camera live to a laptop browser",
 };
+
+export const viewport: Viewport = { themeColor: "#15161C" };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
