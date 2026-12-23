@@ -1,5 +1,6 @@
 import { readSettings } from "@/lib/settings";
-import { createParticipantToken, isRole, passcodeMatches } from "@/lib/token";
+import { isCameraSlot, type CameraSlot } from "@/lib/shared";
+import { createParticipantToken, isRole, passcodeMatches, type Participant } from "@/lib/token";
 
 // Never log the passcode, a token or the secret from this file.
 
@@ -23,11 +24,19 @@ export async function POST(request: Request) {
     return error(400, "The request body must be JSON.");
   }
 
-  const { role, passcode } = (body ?? {}) as { role?: unknown; passcode?: unknown };
+  const { role, slot, passcode } = (body ?? {}) as {
+    role?: unknown;
+    slot?: unknown;
+    passcode?: unknown;
+  };
 
   if (!isRole(role)) {
     return error(400, 'role must be "camera" or "viewer".');
   }
+  if (role === "camera" && !isCameraSlot(slot)) {
+    return error(400, "slot must be 1 or 2 for a camera.");
+  }
+  const who: Participant = role === "camera" ? { role, slot: slot as CameraSlot } : { role };
 
   if (!passcodeMatches(passcode, settings.passcode)) {
     return error(401, "Wrong passcode.");
@@ -35,7 +44,7 @@ export async function POST(request: Request) {
 
   let participantToken: string;
   try {
-    participantToken = await createParticipantToken(role, settings);
+    participantToken = await createParticipantToken(who, settings);
   } catch {
     return error(500, "Could not create a LiveKit token.");
   }

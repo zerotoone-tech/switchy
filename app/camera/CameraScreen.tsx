@@ -7,19 +7,23 @@ import { PasscodeForm } from "@/components/PasscodeForm";
 import { usePasscode, WRONG_PASSCODE } from "@/components/usePasscode";
 import { CameraController, type CameraState, type MediaProblem } from "@/lib/client/camera";
 import { fetchToken } from "@/lib/client/token";
+import { CAMERA_SLOTS, type CameraSlot } from "@/lib/shared";
+import { useSlot } from "./useSlot";
 
 export function CameraScreen() {
   const { loaded, passcode, error, accept, rejected } = usePasscode();
+  const [slot, setSlot] = useSlot();
 
-  if (!loaded) return <Loading />;
+  if (!loaded || slot === undefined) return <Loading />;
+  if (slot === null) return <SlotPicker onPick={setSlot} />;
   if (!passcode) {
     return (
       <PasscodeForm
-        title="Use this phone as the camera"
+        title={`Use this phone as Camera ${slot}`}
         initialError={error}
         onSubmit={async (value) => {
           // Checking the passcode here means a wrong one never reaches the camera step.
-          const result = await fetchToken("camera", value);
+          const result = await fetchToken({ role: "camera", slot }, value);
           if (result.kind === "wrong-passcode") return WRONG_PASSCODE;
           if (result.kind === "error") return result.message;
           accept(value);
@@ -28,28 +32,63 @@ export function CameraScreen() {
       />
     );
   }
-  return <Camera passcode={passcode} onWrongPasscode={rejected} />;
+  return (
+    <Camera
+      slot={slot}
+      passcode={passcode}
+      onWrongPasscode={rejected}
+      onChangeSlot={() => setSlot(null)}
+    />
+  );
 }
 
-function Camera({ passcode, onWrongPasscode }: { passcode: string; onWrongPasscode: () => void }) {
+function SlotPicker({ onPick }: { onPick: (slot: CameraSlot) => void }) {
+  return (
+    <main className="center">
+      <div className="panel">
+        <Mark size={40} />
+        <h1>Which camera is this phone?</h1>
+        <p>Two phones can stream at once. Give each one a different number.</p>
+        <div className="slot-picker">
+          {CAMERA_SLOTS.map((s) => (
+            <button key={s} className="primary" onClick={() => onPick(s)}>
+              Camera {s}
+            </button>
+          ))}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+type CameraProps = {
+  slot: CameraSlot;
+  passcode: string;
+  onWrongPasscode: () => void;
+  onChangeSlot: () => void;
+};
+
+function Camera({ slot, passcode, onWrongPasscode, onChangeSlot }: CameraProps) {
   const [controller, setController] = useState<CameraController | null>(null);
 
   useEffect(() => {
-    const c = new CameraController(passcode, onWrongPasscode);
+    const c = new CameraController(slot, passcode, onWrongPasscode);
     // The controller owns the camera; React only renders its state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setController(c);
     void c.startCamera();
     return () => c.dispose();
-  }, [passcode, onWrongPasscode]);
+  }, [slot, passcode, onWrongPasscode]);
 
   if (!controller) return null;
-  return <CameraView controller={controller} />;
+  return <CameraView controller={controller} slot={slot} onChangeSlot={onChangeSlot} />;
 }
 
 const EMPTY_SUBSCRIBE = () => () => {};
 
-function CameraView({ controller }: { controller: CameraController }) {
+type CameraViewProps = { controller: CameraController; slot: CameraSlot; onChangeSlot: () => void };
+
+function CameraView({ controller, slot, onChangeSlot }: CameraViewProps) {
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
   const { phase, facing } = state;
   const previewRef = useCallback(
@@ -74,7 +113,15 @@ function CameraView({ controller }: { controller: CameraController }) {
       />
 
       <div className="camera-top">
-        <StatusBadge state={state} />
+        <div className="camera-top-row">
+          <StatusBadge state={state} />
+          <span className="badge">Camera {slot}</span>
+          {!streaming && phase !== "connecting" && (
+            <button className="link" onClick={onChangeSlot}>
+              Change
+            </button>
+          )}
+        </div>
         {state.wakeLockHeld === false && (
           <p className="hint">Keep the screen on: this browser can&apos;t stop it from sleeping.</p>
         )}

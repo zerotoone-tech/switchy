@@ -7,7 +7,8 @@ import { Logo, Mark } from "@/components/Brand";
 import { PasscodeForm } from "@/components/PasscodeForm";
 import { usePasscode, WRONG_PASSCODE } from "@/components/usePasscode";
 import { fetchToken } from "@/lib/client/token";
-import { ViewerController, type ViewerStats } from "@/lib/client/viewer";
+import { ViewerController, type ViewerState, type ViewerStats } from "@/lib/client/viewer";
+import { CAMERA_SLOTS, type CameraSlot } from "@/lib/shared";
 
 export function WatchScreen() {
   const { loaded, passcode, error, accept, rejected } = usePasscode();
@@ -19,7 +20,7 @@ export function WatchScreen() {
         title="Watch"
         initialError={error}
         onSubmit={async (value) => {
-          const result = await fetchToken("viewer", value);
+          const result = await fetchToken({ role: "viewer" }, value);
           if (result.kind === "wrong-passcode") return WRONG_PASSCODE;
           if (result.kind === "error") return result.message;
           accept(value);
@@ -53,8 +54,19 @@ function ViewerView({ controller }: { controller: ViewerController }) {
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
-    controller.setElements(videoRef.current, audioRef.current);
-    return () => controller.setElements(null, null);
+    controller.setMainElements(videoRef.current, audioRef.current);
+    return () => controller.setMainElements(null, null);
+  }, [controller]);
+
+  // Number keys switch cameras, also in full screen.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const slot = CAMERA_SLOTS.find((s) => String(s) === event.key);
+      if (slot) controller.select(slot);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [controller]);
 
   const toggleFullscreen = useCallback(() => {
@@ -74,18 +86,73 @@ function ViewerView({ controller }: { controller: ViewerController }) {
         {!watching && <Waiting phase={state.phase} error={state.error} />}
 
         {watching && (
-          <div className="watch-controls">
-            <button className="primary" onClick={() => void controller.setMuted(!state.muted)}>
-              {state.muted ? "🔇 Unmute" : "🔊 Mute"}
-            </button>
-            <button className="secondary" onClick={toggleFullscreen}>
-              Full screen
-            </button>
-          </div>
+          <>
+            <span className="stage-label">Camera {state.selected}</span>
+            <div className="watch-controls">
+              <button className="primary" onClick={() => void controller.setMuted(!state.muted)}>
+                {state.muted ? "🔇 Unmute" : "🔊 Mute"}
+              </button>
+              <button className="secondary" onClick={toggleFullscreen}>
+                Full screen
+              </button>
+            </div>
+          </>
         )}
       </div>
+      {/* Mounted while connected so the tiles' videos are ready when a camera arrives. */}
+      <Switcher controller={controller} state={state} />
       <StatsLine stats={state.stats} reconnecting={state.phase === "reconnecting"} />
     </main>
+  );
+}
+
+function Switcher({ controller, state }: { controller: ViewerController; state: ViewerState }) {
+  return (
+    <div className="switcher" hidden={state.phase !== "watching"}>
+      {CAMERA_SLOTS.map((slot) => (
+        <Tile
+          key={slot}
+          slot={slot}
+          controller={controller}
+          live={state.live[slot]}
+          selected={state.selected === slot}
+        />
+      ))}
+      <p className="hint switcher-hint">Press 1 or 2 to switch</p>
+    </div>
+  );
+}
+
+type TileProps = {
+  slot: CameraSlot;
+  controller: ViewerController;
+  live: boolean;
+  selected: boolean;
+};
+
+function Tile({ slot, controller, live, selected }: TileProps) {
+  const videoRef = useCallback(
+    (el: HTMLVideoElement | null) => controller.setTileElement(slot, el),
+    [controller, slot],
+  );
+  return (
+    <button
+      className={selected ? "tile selected" : "tile"}
+      onClick={() => controller.select(slot)}
+      disabled={!live}
+      aria-pressed={selected}
+    >
+      <video ref={videoRef} autoPlay playsInline muted hidden={!live} />
+      {!live && (
+        <span className="tile-off">
+          <CameraQr slot={slot} size={64} showUrl={false} />
+          Not connected
+        </span>
+      )}
+      <span className="tile-label">
+        {slot} · Camera {slot}
+      </span>
+    </button>
   );
 }
 
@@ -103,29 +170,36 @@ function Waiting({ phase, error }: { phase: string; error: string | null }) {
     <div className="overlay">
       <Logo height={44} />
       <h1>Waiting for a camera</h1>
-      <p>Scan this with the phone to open the camera page:</p>
-      <CameraQr />
+      <p>Scan a code with a phone to use it as that camera. Up to two phones can stream.</p>
+      <div className="qr-row">
+        {CAMERA_SLOTS.map((slot) => (
+          <div key={slot} className="qr-slot">
+            <strong>Camera {slot}</strong>
+            <CameraQr slot={slot} size={180} showUrl />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-function CameraQr() {
+function CameraQr({ slot, size, showUrl }: { slot: CameraSlot; size: number; showUrl: boolean }) {
   const [src, setSrc] = useState<string | null>(null);
   const [url, setUrl] = useState("");
 
   useEffect(() => {
-    const target = `${window.location.origin}/camera`;
+    const target = `${window.location.origin}/camera?cam=${slot}`;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setUrl(target);
-    QRCode.toDataURL(target, { margin: 1, width: 220 }).then(setSrc, () => setSrc(null));
-  }, []);
+    QRCode.toDataURL(target, { margin: 1, width: size * 2 }).then(setSrc, () => setSrc(null));
+  }, [slot, size]);
 
   return (
-    <div className="qr">
+    <span className="qr">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {src && <img src={src} width={220} height={220} alt={`QR code for ${url}`} />}
-      <code>{url}</code>
-    </div>
+      {src && <img src={src} width={size} height={size} alt={`QR code for ${url}`} />}
+      {showUrl && <code>{url}</code>}
+    </span>
   );
 }
 

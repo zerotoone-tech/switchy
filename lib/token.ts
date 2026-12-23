@@ -1,9 +1,9 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { AccessToken, TrackSource, type VideoGrant } from "livekit-server-sdk";
-import { CAMERA_IDENTITY, type Role } from "./shared";
+import { cameraIdentity, type CameraSlot, type Role } from "./shared";
 import type { Settings } from "./settings";
 
-export { CAMERA_IDENTITY, type Role };
+export type { CameraSlot, Role };
 
 /** The only room. Chosen by the server, never by the browser. */
 export const ROOM_NAME = "switchy-test";
@@ -47,18 +47,20 @@ export function grantFor(role: Role): VideoGrant {
   };
 }
 
-export function identityFor(role: Role): string {
-  // Every camera shares one identity, so a second phone replaces the first
-  // (LiveKit tells the first one DUPLICATE_IDENTITY).
-  return role === "camera" ? CAMERA_IDENTITY : `viewer-${randomUUID()}`;
+/** A camera needs its slot; a viewer gets a fresh random identity. */
+export type Participant = { role: "camera"; slot: CameraSlot } | { role: "viewer" };
+
+export function identityFor(who: Participant): string {
+  return who.role === "camera" ? cameraIdentity(who.slot) : `viewer-${randomUUID()}`;
 }
 
 export async function createParticipantToken(
-  role: Role,
+  who: Participant,
   settings: Settings,
 ): Promise<string> {
+  const role = who.role;
   const token = new AccessToken(settings.apiKey, settings.apiSecret, {
-    identity: identityFor(role),
+    identity: identityFor(who),
     ttl: TOKEN_TTL_SECONDS,
   });
   token.addGrant(grantFor(role));

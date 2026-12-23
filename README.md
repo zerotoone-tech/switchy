@@ -6,7 +6,17 @@
 </h1>
 
 Open a web page on a phone, tap start, and watch that phone's camera live in a
-laptop browser. See [docs/PRD.md](docs/PRD.md) for scope and the build order.
+laptop browser. Up to two phones can stream at once, and the laptop switches
+between them. See [docs/PRD.md](docs/PRD.md) for scope and the build order.
+
+## Two cameras
+
+- Each phone picks **Camera 1** or **Camera 2** (`/camera?cam=1` or `?cam=2`; the
+  QR codes on `/watch` open the right one). A second phone on the same number
+  replaces the first, which is told that another phone took over.
+- `/watch` shows the selected camera large with its sound, and both cameras as
+  small live tiles. Click a tile or press `1` / `2` to switch. If the camera on
+  screen stops, the other one takes its place.
 
 Video goes phone → LiveKit Cloud → laptop. This site only serves the pages and
 hands out short-lived LiveKit tokens from `POST /api/token`.
@@ -39,15 +49,16 @@ The logo files live in `public/brand/`. The favicon and home-screen icons are
 
 ## Token endpoint
 
-`POST /api/token` with `{ "role": "camera" | "viewer", "passcode": "..." }`
-returns `{ "server_url", "participant_token" }`.
+`POST /api/token` with `{ "role": "camera", "slot": 1 | 2, "passcode": "..." }`
+or `{ "role": "viewer", "passcode": "..." }` returns `{ "server_url", "participant_token" }`.
 
 | Status | When |
 | --- | --- |
 | 200 | Right passcode and role |
-| 400 | Role is not `camera` or `viewer`, or the body isn't JSON |
+| 400 | Role is not `camera` or `viewer`, a camera's slot isn't 1 or 2, or the body isn't JSON |
 | 401 | Wrong passcode |
 | 500 | A setting is missing (the message names it, never its value) |
 
-Tokens join room `switchy-test` and last 10 minutes. The camera can only publish
-camera and microphone; viewers can only subscribe.
+Tokens join room `switchy-test` and last 10 minutes. A camera joins as
+`camera-1` or `camera-2` and can only publish camera and microphone; viewers can
+only subscribe.

@@ -1,18 +1,20 @@
-import type { Role } from "@/lib/shared";
+import type { CameraSlot } from "@/lib/shared";
 
 export type TokenResult =
   | { kind: "ok"; serverUrl: string; token: string }
   | { kind: "wrong-passcode" }
   | { kind: "error"; message: string };
 
+export type Who = { role: "camera"; slot: CameraSlot } | { role: "viewer" };
+
 /** Fetches a fresh token. Call it for every new connection: tokens last 10 minutes. */
-export async function fetchToken(role: Role, passcode: string): Promise<TokenResult> {
+export async function fetchToken(who: Who, passcode: string): Promise<TokenResult> {
   let res: Response;
   try {
     res = await fetch("/api/token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role, passcode }),
+      body: JSON.stringify({ ...who, passcode }),
       cache: "no-store",
     });
   } catch {

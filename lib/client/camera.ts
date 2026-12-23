@@ -9,6 +9,7 @@ import {
   Track,
   VideoPresets,
 } from "livekit-client";
+import type { CameraSlot } from "@/lib/shared";
 import { Store } from "./store";
 import { fetchToken } from "./token";
 
@@ -58,6 +59,7 @@ export class CameraController extends Store<CameraState> {
   private disposed = false;
 
   constructor(
+    private slot: CameraSlot,
     private passcode: string,
     private onWrongPasscode: () => void,
   ) {
@@ -114,7 +116,7 @@ export class CameraController extends Store<CameraState> {
     if (this.getState().phase !== "ready" || !this.video || !this.audio) return;
     this.set({ phase: "connecting", notice: null });
 
-    const result = await fetchToken("camera", this.passcode);
+    const result = await fetchToken({ role: "camera", slot: this.slot }, this.passcode);
     if (this.disposed) return;
     if (result.kind === "wrong-passcode") {
       this.set({ phase: "ready" });
@@ -203,7 +205,7 @@ export class CameraController extends Store<CameraState> {
           liveSince: null,
           notice:
             reason === DisconnectReason.DUPLICATE_IDENTITY
-              ? "Another phone took over the stream."
+              ? `Another phone took over Camera ${this.slot}.`
               : "The stream was interrupted. Tap Start streaming to go live again.",
         });
       });
