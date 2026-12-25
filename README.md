@@ -6,17 +6,20 @@
 </h1>
 
 Open a web page on a phone, tap start, and watch that phone's camera live in a
-laptop browser. Up to two phones can stream at once, and the laptop switches
+laptop browser. Up to 8 phones can stream at once, and the laptop switches
 between them. See [docs/PRD.md](docs/PRD.md) for scope and the build order.
 
-## Two cameras
+## Cameras
 
-- Each phone picks **Camera 1** or **Camera 2** (`/camera?cam=1` or `?cam=2`; the
-  QR codes on `/watch` open the right one). A second phone on the same number
-  replaces the first, which is told that another phone took over.
-- `/watch` shows the selected camera large with its sound, and both cameras as
-  small live tiles. Click a tile or press `1` / `2` to switch. If the camera on
-  screen stops, the other one takes its place.
+- Every phone opens the same page, `/camera`, from the one QR code on `/watch`.
+  Tapping **Start streaming** gives it the lowest free number, 1 to 8. If 8 are
+  already live it says "Stream is full. Try again later."
+- If two phones get the same number at the same moment, LiveKit disconnects the
+  first, which asks for another number and carries on.
+- `/watch` shows the selected camera large with its sound, and every live camera
+  as a small tile. Click a tile or press `1` to `8` to switch. If the camera on
+  screen stops, another one takes its place.
+- The limit is `MAX_CAMERAS` in `lib/shared.ts`.
 
 Video goes phone → LiveKit Cloud → laptop. This site only serves the pages and
 hands out short-lived LiveKit tokens from `POST /api/token`.
@@ -49,16 +52,19 @@ The logo files live in `public/brand/`. The favicon and home-screen icons are
 
 ## Token endpoint
 
-`POST /api/token` with `{ "role": "camera", "slot": 1 | 2, "passcode": "..." }`
-or `{ "role": "viewer", "passcode": "..." }` returns `{ "server_url", "participant_token" }`.
+`POST /api/token` with `{ "role": "camera" | "viewer", "passcode": "..." }` returns
+`{ "server_url", "participant_token" }`. For a camera, it lists who is in the
+LiveKit room and picks the lowest free number.
 
 | Status | When |
 | --- | --- |
 | 200 | Right passcode and role |
-| 400 | Role is not `camera` or `viewer`, a camera's slot isn't 1 or 2, or the body isn't JSON |
+| 400 | Role is not `camera` or `viewer`, or the body isn't JSON |
 | 401 | Wrong passcode |
+| 409 | All 8 cameras are taken |
 | 500 | A setting is missing (the message names it, never its value) |
+| 502 | LiveKit couldn't say which cameras are live |
 
 Tokens join room `switchy-test` and last 10 minutes. A camera joins as
-`camera-1` or `camera-2` and can only publish camera and microphone; viewers can
+`camera-1` to `camera-8` and can only publish camera and microphone; viewers can
 only subscribe.

@@ -1,9 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { AccessToken, TrackSource, type VideoGrant } from "livekit-server-sdk";
-import { cameraIdentity, type CameraSlot, type Role } from "./shared";
+import { cameraIdentity, type Role } from "./shared";
 import type { Settings } from "./settings";
-
-export type { CameraSlot, Role };
 
 /** The only room. Chosen by the server, never by the browser. */
 export const ROOM_NAME = "switchy-test";
@@ -47,11 +45,11 @@ export function grantFor(role: Role): VideoGrant {
   };
 }
 
-/** A camera needs its slot; a viewer gets a fresh random identity. */
-export type Participant = { role: "camera"; slot: CameraSlot } | { role: "viewer" };
+/** A camera needs its number; a viewer gets a fresh random identity. */
+export type Participant = { role: "camera"; camera: number } | { role: "viewer" };
 
 export function identityFor(who: Participant): string {
-  return who.role === "camera" ? cameraIdentity(who.slot) : `viewer-${randomUUID()}`;
+  return who.role === "camera" ? cameraIdentity(who.camera) : `viewer-${randomUUID()}`;
 }
 
 export async function createParticipantToken(
