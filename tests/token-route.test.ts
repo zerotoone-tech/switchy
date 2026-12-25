@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TokenVerifier } from "livekit-server-sdk";
+import { ParticipantInfo, RoomServiceClient, TokenVerifier, TwirpError } from "livekit-server-sdk";
 import { POST } from "@/app/api/token/route";
 
 const env = {
@@ -23,9 +23,17 @@ async function decode(token: string) {
   return new TokenVerifier(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET).verify(token);
 }
 
+const listParticipants = vi.spyOn(RoomServiceClient.prototype, "listParticipants");
+
+function inRoom(...identities: string[]) {
+  listParticipants.mockResolvedValue(identities.map((identity) => new ParticipantInfo({ identity })));
+}
+
 const logSpies: ReturnType<typeof vi.spyOn>[] = [];
 
 beforeEach(() => {
+  listParticipants.mockReset();
+  inRoom();
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   for (const method of ["log", "info", "warn", "error", "debug"] as const) {
     logSpies.push(vi.spyOn(console, method).mockImplementation(() => {}));
@@ -44,7 +52,7 @@ afterEach(() => {
 
 describe("POST /api/token", () => {
   it("gives the camera a publish-only token for camera and microphone", async () => {
-    const res = await call({ role: "camera", slot: 1, passcode: env.APP_PASSCODE });
+    const res = await call({ role: "camera", passcode: env.APP_PASSCODE });
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
 
@@ -86,29 +94,57 @@ describe("POST /api/token", () => {
     expect(a.exp! - a.nbf!).toBe(600);
   });
 
-  it("gives each camera slot its own fixed identity", async () => {
-    for (const slot of [1, 2]) {
-      const first = await (await call({ role: "camera", slot, passcode: env.APP_PASSCODE })).json();
-      const again = await (await call({ role: "camera", slot, passcode: env.APP_PASSCODE })).json();
-      expect((await decode(first.participant_token)).sub).toBe(`camera-${slot}`);
-      // The same identity again, so a second phone on a slot replaces the first.
-      expect((await decode(again.participant_token)).sub).toBe(`camera-${slot}`);
-    }
+  it.each([
+    ["1 in an empty room", [], "camera-1"],
+    ["the next number", ["camera-1", "camera-2"], "camera-3"],
+    ["the lowest gap", ["camera-3", "camera-1", "camera-4"], "camera-2"],
+    ["the last number", [1, 2, 3, 4, 5, 6, 7].map((n) => `camera-${n}`), "camera-8"],
+    ["1 when only viewers are there", ["viewer-1", "viewer-2"], "camera-1"],
+  ])("gives a camera %s", async (_label, identities, expected) => {
+    inRoom(...identities);
+    const res = await call({ role: "camera", passcode: env.APP_PASSCODE });
+    expect((await decode((await res.json()).participant_token)).sub).toBe(expected);
+    expect(listParticipants).toHaveBeenCalledWith("switchy-test");
   });
 
-  it.each([[undefined], [0], [3], ["1"], [1.5], [null]])(
-    "returns 400 for a camera with slot %j",
-    async (slot) => {
-      const res = await call({ role: "camera", slot, passcode: env.APP_PASSCODE });
-      expect(res.status).toBe(400);
-      expect(await res.json()).not.toHaveProperty("participant_token");
-    },
-  );
+  it("returns 409 when all 8 cameras are taken, and works again once one leaves", async () => {
+    const all = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `camera-${n}`);
+    inRoom(...all);
+    const full = await call({ role: "camera", passcode: env.APP_PASSCODE });
+    expect(full.status).toBe(409);
+    expect(await full.json()).toEqual({ error: "Stream is full. Try again later." });
 
-  it("ignores a slot sent with a viewer", async () => {
-    const res = await call({ role: "viewer", slot: 1, passcode: env.APP_PASSCODE });
-    const claims = await decode((await res.json()).participant_token);
-    expect(claims.sub).toMatch(/^viewer-/);
+    inRoom(...all.filter((id) => id !== "camera-5"));
+    const res = await call({ role: "camera", passcode: env.APP_PASSCODE });
+    expect((await decode((await res.json()).participant_token)).sub).toBe("camera-5");
+  });
+
+  it("lets viewers in when all cameras are taken", async () => {
+    inRoom(...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `camera-${n}`));
+    const res = await call({ role: "viewer", passcode: env.APP_PASSCODE });
+    expect(res.status).toBe(200);
+    expect(listParticipants).not.toHaveBeenCalled();
+  });
+
+  it("treats a room that doesn't exist yet as empty", async () => {
+    listParticipants.mockRejectedValue(new TwirpError("Not Found", "no room", 404, "not_found"));
+    const res = await call({ role: "camera", passcode: env.APP_PASSCODE });
+    expect((await decode((await res.json()).participant_token)).sub).toBe("camera-1");
+  });
+
+  it("returns 502 when LiveKit can't say who is in the room", async () => {
+    listParticipants.mockRejectedValue(new Error(`failed with ${env.LIVEKIT_API_SECRET}`));
+    const res = await call({ role: "camera", passcode: env.APP_PASSCODE });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body).not.toHaveProperty("participant_token");
+    expect(JSON.stringify(body)).not.toContain(env.LIVEKIT_API_SECRET);
+  });
+
+  it("ignores a camera number sent by the browser", async () => {
+    inRoom("camera-1");
+    const res = await call({ role: "camera", slot: 1, passcode: env.APP_PASSCODE });
+    expect((await decode((await res.json()).participant_token)).sub).toBe("camera-2");
   });
 
   it("ignores a room sent by the browser", async () => {
@@ -123,12 +159,13 @@ describe("POST /api/token", () => {
     ["a missing passcode", undefined],
     ["a non-string passcode", 12345],
   ])("returns 401 for %s", async (_label, passcode) => {
-    for (const who of [{ role: "camera", slot: 1 }, { role: "camera", slot: 2 }, { role: "viewer" }]) {
-      const res = await call({ ...who, passcode });
+    for (const role of ["camera", "viewer"]) {
+      const res = await call({ role, passcode });
       expect(res.status).toBe(401);
       const body = await res.json();
       expect(body).not.toHaveProperty("participant_token");
     }
+    expect(listParticipants).not.toHaveBeenCalled();
   });
 
   it.each([["admin"], [""], [undefined], [["camera"]]])(
@@ -147,7 +184,7 @@ describe("POST /api/token", () => {
 
   it.each(Object.keys(env))("returns 500 with a plain message when %s is missing", async (name) => {
     vi.stubEnv(name, "");
-    const res = await call({ role: "camera", slot: 1, passcode: env.APP_PASSCODE });
+    const res = await call({ role: "camera", passcode: env.APP_PASSCODE });
     expect(res.status).toBe(500);
     const body = await res.json();
     expect(body.error).toContain(`${name} is not set.`);

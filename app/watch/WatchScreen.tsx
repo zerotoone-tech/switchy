@@ -8,7 +8,7 @@ import { PasscodeForm } from "@/components/PasscodeForm";
 import { usePasscode, WRONG_PASSCODE } from "@/components/usePasscode";
 import { fetchToken } from "@/lib/client/token";
 import { ViewerController, type ViewerState, type ViewerStats } from "@/lib/client/viewer";
-import { CAMERA_SLOTS, type CameraSlot } from "@/lib/shared";
+import { MAX_CAMERAS } from "@/lib/shared";
 
 export function WatchScreen() {
   const { loaded, passcode, error, accept, rejected } = usePasscode();
@@ -20,7 +20,7 @@ export function WatchScreen() {
         title="Watch"
         initialError={error}
         onSubmit={async (value) => {
-          const result = await fetchToken({ role: "viewer" }, value);
+          const result = await fetchToken("viewer", value);
           if (result.kind === "wrong-passcode") return WRONG_PASSCODE;
           if (result.kind === "error") return result.message;
           accept(value);
@@ -62,8 +62,8 @@ function ViewerView({ controller }: { controller: ViewerController }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const slot = CAMERA_SLOTS.find((s) => String(s) === event.key);
-      if (slot) controller.select(slot);
+      // Only a live camera's number does anything.
+      if (/^[1-9]$/.test(event.key)) controller.select(Number(event.key));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -99,7 +99,6 @@ function ViewerView({ controller }: { controller: ViewerController }) {
           </>
         )}
       </div>
-      {/* Mounted while connected so the tiles' videos are ready when a camera arrives. */}
       <Switcher controller={controller} state={state} />
       <StatsLine stats={state.stats} reconnecting={state.phase === "reconnecting"} />
     </main>
@@ -109,48 +108,41 @@ function ViewerView({ controller }: { controller: ViewerController }) {
 function Switcher({ controller, state }: { controller: ViewerController; state: ViewerState }) {
   return (
     <div className="switcher" hidden={state.phase !== "watching"}>
-      {CAMERA_SLOTS.map((slot) => (
+      {state.live.map((camera) => (
         <Tile
-          key={slot}
-          slot={slot}
+          key={camera}
+          camera={camera}
           controller={controller}
-          live={state.live[slot]}
-          selected={state.selected === slot}
+          selected={state.selected === camera}
         />
       ))}
-      <p className="hint switcher-hint">Press 1 or 2 to switch</p>
+      {state.live.length < MAX_CAMERAS && (
+        <div className="tile tile-code">
+          <CameraQr size={64} showUrl={false} />
+          Scan to add a camera
+        </div>
+      )}
+      <p className="hint switcher-hint">Press 1 to {MAX_CAMERAS} to switch</p>
     </div>
   );
 }
 
-type TileProps = {
-  slot: CameraSlot;
-  controller: ViewerController;
-  live: boolean;
-  selected: boolean;
-};
+type TileProps = { camera: number; controller: ViewerController; selected: boolean };
 
-function Tile({ slot, controller, live, selected }: TileProps) {
+function Tile({ camera, controller, selected }: TileProps) {
   const videoRef = useCallback(
-    (el: HTMLVideoElement | null) => controller.setTileElement(slot, el),
-    [controller, slot],
+    (el: HTMLVideoElement | null) => controller.setTileElement(camera, el),
+    [controller, camera],
   );
   return (
     <button
       className={selected ? "tile selected" : "tile"}
-      onClick={() => controller.select(slot)}
-      disabled={!live}
+      onClick={() => controller.select(camera)}
       aria-pressed={selected}
     >
-      <video ref={videoRef} autoPlay playsInline muted hidden={!live} />
-      {!live && (
-        <span className="tile-off">
-          <CameraQr slot={slot} size={64} showUrl={false} />
-          Not connected
-        </span>
-      )}
+      <video ref={videoRef} autoPlay playsInline muted />
       <span className="tile-label">
-        {slot} · Camera {slot}
+        {camera} · Camera {camera}
       </span>
     </button>
   );
@@ -170,29 +162,22 @@ function Waiting({ phase, error }: { phase: string; error: string | null }) {
     <div className="overlay">
       <Logo height={44} />
       <h1>Waiting for a camera</h1>
-      <p>Scan a code with a phone to use it as that camera. Up to two phones can stream.</p>
-      <div className="qr-row">
-        {CAMERA_SLOTS.map((slot) => (
-          <div key={slot} className="qr-slot">
-            <strong>Camera {slot}</strong>
-            <CameraQr slot={slot} size={180} showUrl />
-          </div>
-        ))}
-      </div>
+      <p>Scan the code with a phone to use it as a camera. Up to {MAX_CAMERAS} phones can stream.</p>
+      <CameraQr size={180} showUrl />
     </div>
   );
 }
 
-function CameraQr({ slot, size, showUrl }: { slot: CameraSlot; size: number; showUrl: boolean }) {
+function CameraQr({ size, showUrl }: { size: number; showUrl: boolean }) {
   const [src, setSrc] = useState<string | null>(null);
   const [url, setUrl] = useState("");
 
   useEffect(() => {
-    const target = `${window.location.origin}/camera?cam=${slot}`;
+    const target = `${window.location.origin}/camera`;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setUrl(target);
     QRCode.toDataURL(target, { margin: 1, width: size * 2 }).then(setSrc, () => setSrc(null));
-  }, [slot, size]);
+  }, [size]);
 
   return (
     <span className="qr">

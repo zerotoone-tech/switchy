@@ -9,7 +9,7 @@ import {
   Track,
   VideoPresets,
 } from "livekit-client";
-import type { CameraSlot } from "@/lib/shared";
+import { cameraNumber } from "@/lib/shared";
 import { Store } from "./store";
 import { fetchToken } from "./token";
 
@@ -30,6 +30,8 @@ export type CameraState = {
   facing: Facing;
   switching: boolean;
   liveSince: number | null;
+  /** This phone's number while it is live; null otherwise. */
+  camera: number | null;
   mediaProblem: MediaProblem | null;
   notice: string | null;
   /** null while not live; false when the screen may sleep. */
@@ -50,6 +52,19 @@ const AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainContro
 
 const FIRST_FRAMES_TIMEOUT_MS = 10_000;
 
+/** Enough for every phone to tap Start at the same moment and still get a number. */
+const MAX_NUMBER_TRIES = 12;
+
+type ConnectOutcome =
+  | { kind: "live"; camera: number | null }
+  | { kind: "number-taken" }
+  | { kind: "failed"; message: string };
+
+/** Spreads out phones that collided so they don't pick the same number again. */
+function randomPause() {
+  return new Promise((r) => setTimeout(r, 200 + Math.random() * 800));
+}
+
 export class CameraController extends Store<CameraState> {
   private video: LocalVideoTrack | null = null;
   private audio: LocalAudioTrack | null = null;
@@ -57,9 +72,10 @@ export class CameraController extends Store<CameraState> {
   private previewEl: HTMLVideoElement | null = null;
   private wakeLock: WakeLockSentinel | null = null;
   private disposed = false;
+  /** Goes up on every start and stop, so an older attempt knows to give up. */
+  private attempt = 0;
 
   constructor(
-    private slot: CameraSlot,
     private passcode: string,
     private onWrongPasscode: () => void,
   ) {
@@ -68,6 +84,7 @@ export class CameraController extends Store<CameraState> {
       facing: "environment",
       switching: false,
       liveSince: null,
+      camera: null,
       mediaProblem: null,
       notice: null,
       wakeLockHeld: null,
@@ -113,20 +130,58 @@ export class CameraController extends Store<CameraState> {
   }
 
   async start() {
-    if (this.getState().phase !== "ready" || !this.video || !this.audio) return;
+    if (this.getState().phase !== "ready") return;
     this.set({ phase: "connecting", notice: null });
+    await this.goLive();
+  }
 
-    const result = await fetchToken({ role: "camera", slot: this.slot }, this.passcode);
-    if (this.disposed) return;
-    if (result.kind === "wrong-passcode") {
-      this.set({ phase: "ready" });
-      this.onWrongPasscode();
-      return;
+  /**
+   * Gets a camera number and streams. If another phone got the same number at
+   * the same moment, LiveKit disconnects one of them, which asks for another.
+   */
+  private async goLive() {
+    const attempt = ++this.attempt;
+    for (let tries = 0; tries < MAX_NUMBER_TRIES; tries++) {
+      if (tries > 0) await randomPause();
+      if (this.attempt !== attempt) return; // stopped meanwhile
+
+      const result = await fetchToken("camera", this.passcode);
+      if (this.attempt !== attempt) return;
+      if (result.kind === "wrong-passcode") {
+        this.backToReady(null);
+        this.onWrongPasscode();
+        return;
+      }
+      if (result.kind !== "ok") {
+        this.backToReady(result.message);
+        return;
+      }
+
+      const outcome = await this.connect(result.serverUrl, result.token);
+      if (this.attempt !== attempt) return;
+      if (outcome.kind === "live") {
+        // A phone that only changed number keeps its running timer.
+        this.set({
+          phase: "live",
+          camera: outcome.camera,
+          liveSince: this.getState().liveSince ?? Date.now(),
+        });
+        if (!this.wakeLock) await this.acquireWakeLock();
+        return;
+      }
+      await this.disconnectRoom();
+      if (this.attempt !== attempt) return;
+      if (outcome.kind === "failed") {
+        this.backToReady(`Couldn't start the stream. ${outcome.message}`.trim());
+        return;
+      }
     }
-    if (result.kind === "error") {
-      this.set({ phase: "ready", notice: result.message });
-      return;
-    }
+    this.backToReady("Couldn't get a camera number. Tap Start streaming to try again.");
+  }
+
+  private async connect(serverUrl: string, token: string): Promise<ConnectOutcome> {
+    const { video, audio } = this;
+    if (!video || !audio) return { kind: "failed", message: "The camera isn't ready." };
 
     const room = new Room({
       // Stop must leave the camera running so the preview stays.
@@ -135,33 +190,46 @@ export class CameraController extends Store<CameraState> {
       publishDefaults: PUBLISH,
     });
     this.room = room;
-    this.listen(room);
+
+    let lost = false;
+    let numberTaken = false;
+    const disconnected = new Promise<never>((_, reject) => {
+      room.once(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
+        lost = true;
+        numberTaken = reason === DisconnectReason.DUPLICATE_IDENTITY;
+        reject(new Error("The connection was lost."));
+      });
+    });
+    // Publishing into a room that is gone would time out and stop the camera.
+    const checkConnected = () => {
+      if (lost) throw new Error("The connection was lost.");
+    };
+    const publish = async () => {
+      await room.connect(serverUrl, token);
+      checkConnected();
+      await room.localParticipant.publishTrack(video, { source: Track.Source.Camera });
+      checkConnected();
+      await room.localParticipant.publishTrack(audio, { source: Track.Source.Microphone });
+      await this.waitForFramesSent(checkConnected);
+    };
 
     try {
-      await room.connect(result.serverUrl, result.token);
-      await room.localParticipant.publishTrack(this.video, { source: Track.Source.Camera });
-      await room.localParticipant.publishTrack(this.audio, { source: Track.Source.Microphone });
-      await this.waitForFramesSent();
+      await Promise.race([publish(), disconnected]);
+      checkConnected();
     } catch (error) {
-      if (this.room !== room) return; // stopped or replaced meanwhile
-      await this.leaveRoom();
-      this.set({
-        phase: "ready",
-        notice: `Couldn't start the stream. ${error instanceof Error ? error.message : ""}`.trim(),
-      });
-      return;
+      if (numberTaken) return { kind: "number-taken" };
+      return { kind: "failed", message: error instanceof Error ? error.message : "" };
     }
-
-    if (this.room !== room || this.disposed) return;
-    this.set({ phase: "live", liveSince: Date.now() });
-    await this.acquireWakeLock();
+    this.listen(room);
+    return { kind: "live", camera: cameraNumber(room.localParticipant.identity) };
   }
 
   async stop() {
     const { phase } = this.getState();
     if (phase !== "live" && phase !== "connecting" && phase !== "reconnecting") return;
-    await this.leaveRoom();
-    this.set({ phase: "ready", liveSince: null, notice: null });
+    this.attempt++;
+    await this.disconnectRoom();
+    this.backToReady(null);
   }
 
   async switchCamera() {
@@ -178,6 +246,7 @@ export class CameraController extends Store<CameraState> {
 
   dispose() {
     this.disposed = true;
+    this.attempt++;
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     this.releaseWakeLock();
     this.room?.disconnect(true);
@@ -196,36 +265,40 @@ export class CameraController extends Store<CameraState> {
       })
       .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         if (this.room !== room) return; // Stop clears this.room first
+        this.room = null;
+        if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+          // Another phone got this number at the same moment: carry on with another.
+          this.set({ phase: "reconnecting", camera: null });
+          void this.goLive();
+          return;
+        }
         // Unexpected: keep the preview and let the person start again.
         // Build step 4 adds automatic recovery for each case.
-        this.room = null;
-        this.releaseWakeLock();
-        this.set({
-          phase: "ready",
-          liveSince: null,
-          notice:
-            reason === DisconnectReason.DUPLICATE_IDENTITY
-              ? `Another phone took over Camera ${this.slot}.`
-              : "The stream was interrupted. Tap Start streaming to go live again.",
-        });
+        this.backToReady("The stream was interrupted. Tap Start streaming to go live again.");
       });
   }
 
   /** "Live" means video is actually leaving the phone, not just that we connected. */
-  private async waitForFramesSent() {
+  private async waitForFramesSent(checkConnected: () => void) {
     const deadline = Date.now() + FIRST_FRAMES_TIMEOUT_MS;
     while (Date.now() < deadline) {
       const stats = await this.video?.getSenderStats();
+      checkConnected();
       if (stats?.some((s) => s.framesSent > 0)) return;
       await new Promise((r) => setTimeout(r, 200));
     }
     throw new Error("No video was sent.");
   }
 
-  private async leaveRoom() {
+  /** Not streaming any more; the preview stays. */
+  private backToReady(notice: string | null) {
+    this.releaseWakeLock();
+    this.set({ phase: "ready", liveSince: null, camera: null, notice });
+  }
+
+  private async disconnectRoom() {
     const room = this.room;
     this.room = null;
-    this.releaseWakeLock();
     await room?.disconnect(false); // false: keep the camera running
   }
 

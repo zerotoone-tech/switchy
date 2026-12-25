@@ -7,7 +7,7 @@ import {
   RoomEvent,
   Track,
 } from "livekit-client";
-import { CAMERA_SLOTS, cameraIdentity, type CameraSlot } from "@/lib/shared";
+import { cameraIdentity, cameraNumber } from "@/lib/shared";
 import { Store } from "./store";
 import { fetchToken } from "./token";
 
@@ -24,22 +24,20 @@ export type ViewerStats = {
 export type ViewerState = {
   phase: ViewerPhase;
   muted: boolean;
-  /** Which slots have video right now. */
-  live: Record<CameraSlot, boolean>;
+  /** The numbers of the cameras that have video right now, lowest first. */
+  live: number[];
   /** The camera on the main screen; null when none is live. */
-  selected: CameraSlot | null;
+  selected: number | null;
   stats: ViewerStats | null;
   error: string | null;
 };
 
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
-const NONE_LIVE: Record<CameraSlot, boolean> = { 1: false, 2: false };
-
 type Feed = { video: RemoteVideoTrack | null; audioPub: RemoteTrackPublication | null };
 
 /**
- * Watches every camera slot. The selected camera fills the main screen with
+ * Watches every camera in the room. The selected camera fills the main screen with
  * sound; each live camera also plays in its own small tile so switching is
  * instant. Adaptive stream sends each element only the quality its size needs.
  */
@@ -47,10 +45,10 @@ export class ViewerController extends Store<ViewerState> {
   private room: Room | null = null;
   private mainEl: HTMLVideoElement | null = null;
   private audioEl: HTMLAudioElement | null = null;
-  private tileEls = new Map<CameraSlot, HTMLVideoElement>();
+  private tileEls = new Map<number, HTMLVideoElement>();
   /** What is attached where, so it can be detached when it changes. */
   private mainTrack: RemoteVideoTrack | null = null;
-  private tileTracks = new Map<CameraSlot, RemoteVideoTrack>();
+  private tileTracks = new Map<number, RemoteVideoTrack>();
   private audioTrack: RemoteAudioTrack | null = null;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,7 +63,7 @@ export class ViewerController extends Store<ViewerState> {
     super({
       phase: "connecting",
       muted: true,
-      live: NONE_LIVE,
+      live: [],
       selected: null,
       stats: null,
       error: null,
@@ -82,20 +80,20 @@ export class ViewerController extends Store<ViewerState> {
     this.refresh();
   }
 
-  setTileElement(slot: CameraSlot, el: HTMLVideoElement | null) {
-    const old = this.tileEls.get(slot);
-    const track = this.tileTracks.get(slot);
+  setTileElement(camera: number, el: HTMLVideoElement | null) {
+    const old = this.tileEls.get(camera);
+    const track = this.tileTracks.get(camera);
     if (old && track) track.detach(old);
-    this.tileTracks.delete(slot);
-    if (el) this.tileEls.set(slot, el);
-    else this.tileEls.delete(slot);
+    this.tileTracks.delete(camera);
+    if (el) this.tileEls.set(camera, el);
+    else this.tileEls.delete(camera);
     this.refresh();
   }
 
   /** Puts a live camera on the main screen. */
-  select(slot: CameraSlot) {
-    if (!this.getState().live[slot] || this.getState().selected === slot) return;
-    this.set({ selected: slot, stats: null });
+  select(camera: number) {
+    if (!this.getState().live.includes(camera) || this.getState().selected === camera) return;
+    this.set({ selected: camera, stats: null });
     this.lastFrames = null;
     this.refresh();
   }
@@ -103,14 +101,14 @@ export class ViewerController extends Store<ViewerState> {
   /** Connects with a fresh token. Used for the first connection and every retry. */
   async connect() {
     if (this.disposed) return;
-    const result = await fetchToken({ role: "viewer" }, this.passcode);
+    const result = await fetchToken("viewer", this.passcode);
     if (this.disposed) return;
 
     if (result.kind === "wrong-passcode") {
       this.onWrongPasscode();
       return;
     }
-    if (result.kind === "error") {
+    if (result.kind !== "ok") {
       this.scheduleRetry(result.message);
       return;
     }
@@ -178,19 +176,25 @@ export class ViewerController extends Store<ViewerState> {
 
   private scheduleRetry(error: string | null) {
     if (this.disposed) return;
-    this.set({ phase: "reconnecting", live: NONE_LIVE, stats: null, error });
+    this.set({ phase: "reconnecting", live: [], stats: null, error });
     const delay = RETRY_DELAYS_MS[Math.min(this.retries, RETRY_DELAYS_MS.length - 1)];
     this.retries++;
     this.retryTimer = setTimeout(() => void this.connect(), delay);
   }
 
-  private feed(room: Room, slot: CameraSlot): Feed {
-    const camera = room.remoteParticipants.get(cameraIdentity(slot));
-    const videoPub = camera?.getTrackPublication(Track.Source.Camera);
-    const audioPub = camera?.getTrackPublication(Track.Source.Microphone) ?? null;
-    const video =
-      videoPub?.isSubscribed && !videoPub.isMuted ? (videoPub.track as RemoteVideoTrack) : null;
-    return { video, audioPub };
+  /** What each camera in the room is sending, by camera number. */
+  private feeds(room: Room): Map<number, Feed> {
+    const feeds = new Map<number, Feed>();
+    for (const participant of room.remoteParticipants.values()) {
+      const camera = cameraNumber(participant.identity);
+      if (camera === null) continue;
+      const videoPub = participant.getTrackPublication(Track.Source.Camera);
+      const audioPub = participant.getTrackPublication(Track.Source.Microphone) ?? null;
+      const video =
+        videoPub?.isSubscribed && !videoPub.isMuted ? (videoPub.track as RemoteVideoTrack) : null;
+      feeds.set(camera, { video, audioPub });
+    }
+    return feeds;
   }
 
   /** Works out what to show from the room as it is now. */
@@ -198,26 +202,23 @@ export class ViewerController extends Store<ViewerState> {
     const room = this.room;
     if (!room) return;
 
-    const feeds = new Map(CAMERA_SLOTS.map((slot) => [slot, this.feed(room, slot)]));
-    const live = { ...NONE_LIVE };
-    for (const slot of CAMERA_SLOTS) live[slot] = feeds.get(slot)!.video !== null;
+    const feeds = this.feeds(room);
+    const live = [...feeds.keys()].filter((c) => feeds.get(c)!.video).sort((a, b) => a - b);
 
     // Keep the viewer's choice while that camera is live; otherwise show any live one.
     let selected = this.getState().selected;
-    if (selected === null || !live[selected]) {
-      selected = CAMERA_SLOTS.find((slot) => live[slot]) ?? null;
-    }
+    if (selected === null || !live.includes(selected)) selected = live[0] ?? null;
 
-    for (const slot of CAMERA_SLOTS) {
-      const video = feeds.get(slot)!.video;
-      const el = this.tileEls.get(slot);
-      const old = this.tileTracks.get(slot) ?? null;
-      if (old && old !== video && el) old.detach(el);
-      if (video && el) {
+    // A new camera's tile appears after this runs, and setTileElement refreshes again.
+    for (const [camera, el] of this.tileEls) {
+      const video = feeds.get(camera)?.video ?? null;
+      const old = this.tileTracks.get(camera) ?? null;
+      if (old && old !== video) old.detach(el);
+      if (video) {
         video.attach(el);
-        this.tileTracks.set(slot, video);
+        this.tileTracks.set(camera, video);
       } else {
-        this.tileTracks.delete(slot);
+        this.tileTracks.delete(camera);
       }
     }
 
@@ -229,12 +230,11 @@ export class ViewerController extends Store<ViewerState> {
     }
     if (mainVideo && this.mainEl) mainVideo.attach(this.mainEl);
 
-    // Only the selected camera's sound is received; the other is paused at the server.
+    // Only the selected camera's sound is received; the others are paused at the server.
     let audio: RemoteAudioTrack | null = null;
-    for (const slot of CAMERA_SLOTS) {
-      const pub = feeds.get(slot)!.audioPub;
+    for (const [camera, { audioPub: pub }] of feeds) {
       if (!pub?.isSubscribed) continue;
-      const wanted = slot === selected;
+      const wanted = camera === selected;
       if (pub.isEnabled !== wanted) pub.setEnabled(wanted);
       if (wanted) audio = pub.track as RemoteAudioTrack;
     }
@@ -262,8 +262,8 @@ export class ViewerController extends Store<ViewerState> {
   private detachAll() {
     if (this.mainTrack && this.mainEl) this.mainTrack.detach(this.mainEl);
     if (this.audioTrack && this.audioEl) this.audioTrack.detach(this.audioEl);
-    for (const [slot, track] of this.tileTracks) {
-      const el = this.tileEls.get(slot);
+    for (const [camera, track] of this.tileTracks) {
+      const el = this.tileEls.get(camera);
       if (el) track.detach(el);
     }
     this.mainTrack = null;
